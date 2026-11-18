@@ -34,7 +34,7 @@ import sys
 from collections import defaultdict
 from datetime import datetime
 
-from aggregate import Data, delta_pct, pct
+from aggregate import Data, delta_pct, pct, product_group_for
 from common import JST, Config, log, write_range, write_rows
 from sheet_format import CAMPAIGN_TABLE_HEADER, CAMPAIGN_TABLE_TYPES, build_requests, build_side_table_requests
 
@@ -47,10 +47,17 @@ DAILY_HEADER = [
     "手数料", "実入金額", "原価金額", "利益額",
 ]
 PRODUCT_HEADER = [
-    "順位", "ASIN", "商品名", "売上", "前月比%", "販売個数",
-    "セッション", "転換率%", "手数料", "実入金額", "原価合計",
+    "順位", "ASIN", "商品名", "売上", "広告売上", "前月比%", "販売個数", "広告販売数",
+    "セッション", "広告セッション", "転換率%", "広告転換率%",
+    "手数料", "実入金額", "原価合計",
     "実入金率%", "原価率%", "Amazon粗利率%", "返品数",
 ]
+
+# 広告サマリーの右のキャンペーン別内訳・商品別ランキングの広告実績で、キャンペーン名を
+# 商品グループに振り分けるためのキーワード。キャンペーン名にこの文字列が含まれていれば
+# そのグループとして合算する（命名規則として、美容液系キャンペーンは「エッセンス」、
+# ナイトクリーム系キャンペーンは「ナイトクリーム」を含む名前にしている前提）。
+AD_PRODUCT_GROUPS = ["エッセンス", "ナイトクリーム"]
 TREND_HEADER = [
     "月", "売上", "前月比%", "販売個数", "セッション", "転換率%",
     "手数料", "実入金額", "実入金率%", "返品数", "取扱ASIN数", "データ充足",
@@ -383,11 +390,34 @@ def _campaign_metrics_row(name, v):
     ]
 
 
+def _ads_by_group(by_campaign):
+    """
+    キャンペーン名に含まれる商品名キーワード（AD_PRODUCT_GROUPS）で、
+    キャンペーン別広告実績を商品グループ単位に合算する。
+    戻り値は {グループ名: {impressions, clicks, cost, sales, units}}。
+    そのグループに該当するキャンペーンが1つも無い月はキーを作らない
+    （該当なしと「実績0」を区別するため）。
+    """
+    groups = {}
+    for group in AD_PRODUCT_GROUPS:
+        total = defaultdict(float)
+        matched = False
+        for name, v in by_campaign.items():
+            if group in name:
+                matched = True
+                for key in ("impressions", "clicks", "cost", "sales", "units"):
+                    total[key] += v.get(key, 0.0)
+        if matched:
+            groups[group] = total
+    return groups
+
+
 def build_campaign_monthly_table(cur):
     """
     広告サマリーの右に添える、キャンペーン別（当月）の内訳表。
     write_range で書き込むための独立した小さな表（見出し行を含む）。
-    末尾に全キャンペーン合計の行を付ける。
+    末尾に全キャンペーン合計の行、さらにその下に商品グループ別
+    （エッセンス合計・ナイトクリーム合計）の合算行を付ける。
     """
     by_campaign = cur.get("by_campaign", {})
     rows = [CAMPAIGN_TABLE_HEADER]
@@ -405,6 +435,9 @@ def build_campaign_monthly_table(cur):
         for key in ("impressions", "clicks", "cost", "sales", "units"):
             total[key] += v.get(key, 0.0)
     rows.append(_campaign_metrics_row("合計", total))
+
+    for group, group_total in _ads_by_group(by_campaign).items():
+        rows.append(_campaign_metrics_row(f"{group}合計", group_total))
 
     return rows
 
@@ -456,6 +489,7 @@ def build_daily(cur):
 # ---------------------------------------------------------------------------
 def build_products(cur, prv, names):
     prev_sales = {asin: v.get("sales", 0.0) for asin, v in prv["by_asin"].items()}
+    ads_groups = _ads_by_group(cur.get("by_campaign", {}))
 
     items = []
     for asin, v in cur["by_asin"].items():
@@ -467,15 +501,28 @@ def build_products(cur, prv, names):
         sales = v.get("sales", 0.0)
         net = v.get("net", 0.0)
         cogs = v.get("cogs", 0.0)
+
+        # 広告実績はASIN単位では取得できないため、商品名から判定したグループ
+        # （エッセンス/ナイトクリーム）単位の合計を、そのグループに属する行に表示する。
+        group = product_group_for(names.get(asin, ""))
+        ad = ads_groups.get(group, {}) if group else {}
+        ad_sales = ad.get("sales", 0.0)
+        ad_units = ad.get("units", 0.0)
+        ad_clicks = ad.get("clicks", 0.0)
+
         rows.append([
             rank,
             asin,
             names.get(asin, ""),
             round(sales),
+            round(ad_sales),
             delta_pct(sales, prev_sales.get(asin, 0.0)),
             int(v.get("units", 0)),
+            int(ad_units),
             int(v.get("sessions", 0)),
+            int(ad_clicks),
             pct(v.get("units", 0), v.get("sessions", 0)),
+            pct(ad_units, ad_clicks),
             round(v.get("fees", 0)),
             round(net),
             round(cogs),
@@ -492,6 +539,11 @@ def build_products(cur, prv, names):
     rows.append(["※ 原価は商品名から自動判定（エッセンス/美容液=1,400円、"
                  "クリアローション/化粧水=1,300円、ナイトクリーム=1,500円/個）。"
                  "Amazon粗利率＝（実入金額－原価合計）÷売上。"])
+    rows.append(["※ 広告売上・広告販売数・広告セッション・広告転換率は、キャンペーン名から"
+                 "判定した商品グループ（エッセンス/ナイトクリーム）単位の合計値です。"
+                 "ASIN単位の広告実績ではないため、同じグループに複数のASINがある場合は"
+                 "同じ値がそれぞれの行に表示されます（列を縦に合計すると過大になります）。"
+                 "広告キャンペーンが無い商品（ローション等）は0になります。"])
     rows.append([])
     return rows
 

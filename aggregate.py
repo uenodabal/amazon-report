@@ -34,6 +34,16 @@ def unit_cost_for(product_name):
     return 0
 
 
+# unit_cost_for() が返す原価から、表示用の商品グループ名への逆引き。
+# monthly.py（商品別ランキングへの広告実績の紐付け）・inventory.py（在庫管理）で使う。
+COST_TO_PRODUCT_NAME = {1500: "ナイトクリーム", 1400: "エッセンス", 1300: "ローション"}
+
+
+def product_group_for(product_name):
+    """商品名からエッセンス/ローション/ナイトクリームのどれかを判定する。該当しなければNone。"""
+    return COST_TO_PRODUCT_NAME.get(unit_cost_for(product_name))
+
+
 def to_float(value):
     """シートから読んだ文字列を数値にする。数値でなければ0。"""
     if value is None:

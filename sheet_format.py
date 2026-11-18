@@ -33,11 +33,11 @@ COLUMN_TYPES = {
      "手数料", "実入金額", "原価金額", "利益額"):
         [TEXT, "money", "money", "num", "num", "num", "num",
          "pct", "pct", "money", "money", "money", "money"],
-    ("順位", "ASIN", "商品名", "売上", "前月比%", "販売個数", "セッション",
-     "転換率%", "手数料", "実入金額", "原価合計",
-     "実入金率%", "原価率%", "Amazon粗利率%", "返品数"):
-        [TEXT, TEXT, TEXT, "money", "pct", "num", "num",
-         "pct", "money", "money", "money", "pct", "pct", "pct", "num"],
+    ("順位", "ASIN", "商品名", "売上", "広告売上", "前月比%", "販売個数", "広告販売数",
+     "セッション", "広告セッション", "転換率%", "広告転換率%",
+     "手数料", "実入金額", "原価合計", "実入金率%", "原価率%", "Amazon粗利率%", "返品数"):
+        [TEXT, TEXT, TEXT, "money", "money", "pct", "num", "num",
+         "num", "num", "pct", "pct", "money", "money", "money", "pct", "pct", "pct", "num"],
     ("月", "売上", "前月比%", "販売個数", "セッション", "転換率%", "手数料",
      "実入金額", "実入金率%", "返品数", "取扱ASIN数", "データ充足"):
         [TEXT, "money", "pct", "num", "num", "pct", "money",
