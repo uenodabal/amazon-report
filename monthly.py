@@ -47,8 +47,9 @@ DAILY_HEADER = [
     "手数料", "実入金額", "原価金額", "利益額",
 ]
 PRODUCT_HEADER = [
-    "順位", "ASIN", "商品名", "売上", "広告売上", "前月比%", "販売個数", "広告販売数",
-    "セッション", "広告セッション", "転換率%", "広告転換率%",
+    "順位", "ASIN", "商品名", "売上", "広告売上", "広告売上割合", "前月比%",
+    "販売個数", "広告販売数", "広告販売数割合",
+    "セッション", "広告セッション", "広告セッション割合", "転換率%", "広告転換率%",
     "手数料", "実入金額", "原価合計",
     "実入金率%", "原価率%", "Amazon粗利率%", "返品数",
 ]
@@ -436,8 +437,11 @@ def build_campaign_monthly_table(cur):
             total[key] += v.get(key, 0.0)
     rows.append(_campaign_metrics_row("合計", total))
 
-    for group, group_total in _ads_by_group(by_campaign).items():
-        rows.append(_campaign_metrics_row(f"{group}合計", group_total))
+    groups = _ads_by_group(by_campaign)
+    if groups:
+        rows.append([])  # 全キャンペーン合計とグループ合計の間を1行空ける
+        for group, group_total in groups.items():
+            rows.append(_campaign_metrics_row(f"{group}合計", group_total))
 
     return rows
 
@@ -509,6 +513,8 @@ def build_products(cur, prv, names):
         ad_sales = ad.get("sales", 0.0)
         ad_units = ad.get("units", 0.0)
         ad_clicks = ad.get("clicks", 0.0)
+        units = v.get("units", 0)
+        sessions = v.get("sessions", 0)
 
         rows.append([
             rank,
@@ -516,12 +522,15 @@ def build_products(cur, prv, names):
             names.get(asin, ""),
             round(sales),
             round(ad_sales),
+            pct(ad_sales, sales),  # 広告売上割合（この商品の売上のうち広告経由の比率）
             delta_pct(sales, prev_sales.get(asin, 0.0)),
-            int(v.get("units", 0)),
+            int(units),
             int(ad_units),
-            int(v.get("sessions", 0)),
+            pct(ad_units, units),  # 広告販売数割合
+            int(sessions),
             int(ad_clicks),
-            pct(v.get("units", 0), v.get("sessions", 0)),
+            pct(ad_clicks, sessions),  # 広告セッション割合
+            pct(units, sessions),
             pct(ad_units, ad_clicks),
             round(v.get("fees", 0)),
             round(net),
