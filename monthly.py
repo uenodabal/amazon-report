@@ -44,8 +44,19 @@ SUMMARY_HEADER = ["指標", "今月", "前月", "増減", "増減率%"]
 DAILY_HEADER = [
     "日付", "売上", "広告費", "販売個数", "広告での販売個数",
     "セッション", "広告セッション", "転換率%", "広告転換率%",
-    "手数料", "実入金額", "原価金額", "利益額",
+    "手数料", "原価金額", "利益額", "広告費率%", "原価率%",
 ]
+
+# 手数料の概算率。精算（実入金額）ベースの手数料はAmazon側の入金タイミングの
+# ずれにより、その日の売上に対応しない値になってしまうため、■ 日別の推移
+# 表の「手数料」はこの概算（売上の10.4% ＋ 販売個数×420円）で計算する。
+FEE_RATE = 0.104
+FEE_PER_UNIT = 420
+
+
+def estimate_fee(sales, units):
+    """その日の売上・販売個数から、Amazon手数料の概算値を計算する。"""
+    return sales * FEE_RATE + units * FEE_PER_UNIT
 PRODUCT_HEADER = [
     "順位", "ASIN", "商品名", "売上", "広告売上", "広告売上割合", "前月比%",
     "販売個数", "広告販売数", "広告販売数割合",
@@ -454,36 +465,44 @@ def build_daily(cur):
     by_day = cur["by_day"]
     for date in sorted(by_day):
         d = by_day[date]
-        net = d.get("net", 0)
+        sales = d.get("sales", 0)
         ads_cost = d.get("ads_cost", 0)
         cogs = d.get("cogs", 0)
+        units = d.get("units", 0)
+        fee = estimate_fee(sales, units)
         rows.append([
             date,
-            round(d.get("sales", 0)),
+            round(sales),
             round(ads_cost),
-            int(d.get("units", 0)),
+            int(units),
             int(d.get("ads_units", 0)),
             int(d.get("sessions", 0)),
             int(d.get("ads_clicks", 0)),
-            pct(d.get("units", 0), d.get("sessions", 0)),
+            pct(units, d.get("sessions", 0)),
             pct(d.get("ads_units", 0), d.get("ads_clicks", 0)),
-            round(d.get("fees", 0)),
-            round(net),
+            round(fee),
             round(cogs),
-            round(net - ads_cost - cogs),
+            round(sales - ads_cost - cogs - fee),
+            pct(ads_cost, sales),
+            pct(cogs, sales),
         ])
 
     t = cur["total"]
-    t_net, t_ads_cost, t_cogs = t["net"], t["ads_cost"], t["cogs"]
+    t_sales, t_ads_cost, t_cogs, t_units = t["sales"], t["ads_cost"], t["cogs"], t["units"]
+    t_fee = estimate_fee(t_sales, t_units)
     rows.append([
-        "合計", round(t["sales"]), round(t_ads_cost), int(t["units"]), int(t["ads_units"]),
+        "合計", round(t_sales), round(t_ads_cost), int(t_units), int(t["ads_units"]),
         int(t["sessions"]), int(t["ads_clicks"]),
-        pct(t["units"], t["sessions"]), pct(t["ads_units"], t["ads_clicks"]),
-        round(t["fees"]), round(t_net), round(t_cogs),
-        round(t_net - t_ads_cost - t_cogs),
+        pct(t_units, t["sessions"]), pct(t["ads_units"], t["ads_clicks"]),
+        round(t_fee), round(t_cogs),
+        round(t_sales - t_ads_cost - t_cogs - t_fee),
+        pct(t_ads_cost, t_sales), pct(t_cogs, t_sales),
     ])
     rows.append([])
-    rows.append(["※ 利益額 ＝ 実入金額 － 広告費 － 原価。広告費は税込（×1.1）で計算しています。"])
+    rows.append([f"※ 手数料 ＝ 売上 × {FEE_RATE * 100:.1f}% ＋ 販売個数 × {FEE_PER_UNIT}円（概算）。"
+                 "実際の精算手数料は入金タイミングが数日〜1か月程度ずれるため、"
+                 "その日の売上に対応する概算値に置き換えています。"])
+    rows.append(["※ 利益額 ＝ 売上 － 広告費 － 原価 － 手数料（概算）。広告費は税込（×1.1）で計算しています。"])
     rows.append([])
     return rows
 

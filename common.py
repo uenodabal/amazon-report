@@ -468,10 +468,44 @@ def merge_and_write(
         existing = read_sheet(cfg, worksheet_name)
 
         if not existing:
+            # 既存シートが「本当に初回で空」なのか、「本来はデータがあるのに
+            # 読み込みに失敗して空に見えているだけ」なのかは、ここでは
+            # 区別がつかない。後者だった場合、このまま進めると直後の
+            # write_rows() がシートを一度クリアしてから書き直すため、
+            # 過去データが全て消えてしまう。
+            # ワークシート自体は存在するのに中身が空、というケースだけは
+            # 「異常」とみなし、安全側に倒して書き込みを中止する。
+            import gspread
+
+            try:
+                _open_spreadsheet(cfg).worksheet(worksheet_name)
+                sheet_exists = True
+            except gspread.exceptions.WorksheetNotFound:
+                sheet_exists = False
+
+            if sheet_exists:
+                raise RuntimeError(
+                    f"シート「{worksheet_name}」は存在しますが、中身が空として"
+                    "読み込まれました。一時的な読み込み失敗の可能性があり、"
+                    "このまま書き込むと既存データを全て失うおそれがあるため、"
+                    "安全のため処理を中止します。再実行するか、スプレッドシート"
+                    "の状態を直接確認してください。"
+                )
             merged = new_rows
         elif [str(c) for c in existing[0]] != [str(c) for c in header]:
-            log("  ※ 既存シートの列構成が変わっているため、全置換します。")
-            merged = new_rows
+            # 列構成（1行目）が想定と異なる場合も、これまでは無条件で
+            # 全置換していたが、それでは意図しないタイミング（手動編集や
+            # 読み込み不具合など）で過去データを丸ごと失う危険がある。
+            # 列構成の変更は想定外の事態として扱い、自動では進めず
+            # 処理を中止する。意図した変更なら --replace を使うこと。
+            raise RuntimeError(
+                f"シート「{worksheet_name}」の1行目（列構成）が想定と異なります。\n"
+                f"  想定: {header}\n"
+                f"  実際: {existing[0]}\n"
+                "データ消失を防ぐため、自動での全置換はせず処理を中止します。"
+                "列構成の変更が意図したものであれば --replace オプションを"
+                "付けて明示的に全置換してください。"
+            )
         else:
             old_rows = [_normalize(r, width) for r in existing[1:]]
             before = len(old_rows)
